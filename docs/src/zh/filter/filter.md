@@ -17,7 +17,7 @@ RedisShake 在命令完成解析后、写入目标端之前应用过滤规则。
 
 ## 过滤流程说明
 
-1. **优先执行阻止规则。** 只要命中任意 `block_*` 规则（键、DB、命令或命令组），整个命令会立即被丢弃。
+1. **优先执行阻止规则。** 只要命中任意 `block_*` 规则（键、slot、DB、命令或命令组），整个命令会立即被丢弃。
 2. **允许列表是可选的。** 未配置某类 `allow_*` 时，该类别默认全部放行。一旦配置允许列表，就只有明确列出的项才能通过。
 3. **多 Key 命令需全部通过。** `MSET` 等多 Key 命令需要全部 Key 同时满足过滤条件，否则整条命令会被丢弃，并在日志中提示混合结果，便于排查配置。
 
@@ -68,6 +68,36 @@ block_command_group = ["SCRIPTING", "PUBSUB"]
 
 命令组遵循 [Redis command key specifications](https://redis.io/docs/reference/key-specs/)。通过命令组可以快速过滤整类数据结构，例如在向集群迁移时阻止 `SCRIPTING`，避免目标不支持的 Lua 脚本。
 
+## 过滤 Slot
+
+每个 Key 都属于 Redis Cluster 16384 个哈希槽（slot）之一。RedisShake 使用与 Redis Cluster 相同的算法计算 slot：`CRC16(key) mod 16384`；若 Key 含有 `{...}` 哈希标签，则只对标签内的部分计算。因此即使源端是单机实例，也可以按 slot 过滤数据。
+
+```toml
+[filter]
+allow_slot = ["0-5460"]          # 只同步 slot 0–5460 中的 Key
+block_slot = ["100", "200-299"]  # 但跳过 slot 100 以及 200–299
+```
+
+* 每一项为字符串，可以是单个 slot（`"100"`），也可以是闭区间（`"0-5460"`）。slot 取值范围为 0–16383，且区间起点不能大于终点；配置非法时 RedisShake 会报错退出。
+* 只有当 Key 的 slot 位于 `allow_slot` 中（若已配置）且不在 `block_slot` 中时，才会通过。
+* slot 规则先于其他所有过滤规则执行。
+* 多 Key 命令需要所有 Key 的 slot 都通过，否则整条命令会被丢弃，并在日志中提示混合结果。使用相同哈希标签的 Key 一定位于同一个 slot。
+* 不含 Key 的命令（如 `FLUSHALL`、`FLUSHDB`、`PING`）不受 slot 规则影响；如不希望它们写入目标端，请使用 `block_command` 拦截。
+
+常见用法是把一次大规模迁移拆分给多个 RedisShake 实例，每个实例配置不同的 `allow_slot` 区间，或者只迁移某个分片负责的 slot：
+
+```toml
+# 实例 A
+[filter]
+allow_slot = ["0-8191"]
+
+# 实例 B
+[filter]
+allow_slot = ["8192-16383"]
+```
+
+每个实例仍会完整读取源端数据。slot 规则减少的是写入目标端的数据量，而不是从源端读取的数据量。
+
 ## 配置项速查
 
 | 配置项 | 类型 | 说明 |
@@ -76,6 +106,7 @@ block_command_group = ["SCRIPTING", "PUBSUB"]
 | `allow_key_prefix` / `block_key_prefix` | `[]string` | 按键名前缀过滤。 |
 | `allow_key_suffix` / `block_key_suffix` | `[]string` | 按键名后缀过滤。 |
 | `allow_key_regex` / `block_key_regex` | `[]string` | 使用正则表达式匹配完整键名。 |
+| `allow_slot` / `block_slot` | `[]string` | Redis Cluster 哈希槽，可写单个 slot（`"100"`）或闭区间（`"0-5460"`），取值范围 0–16383。 |
 | `allow_db` / `block_db` | `[]int` | 包含或排除的逻辑库编号。 |
 | `allow_command` / `block_command` | `[]string` | 指定允许或阻止的命令名称。 |
 | `allow_command_group` / `block_command_group` | `[]string` | 指定允许或阻止的命令组，如 `STRING`、`HASH`、`SCRIPTING`。 |
