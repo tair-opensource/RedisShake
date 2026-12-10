@@ -96,6 +96,14 @@ block_command = []
 allow_command_group = []
 block_command_group = []
 
+# Allow or block keys by Redis Cluster hash slot (0-16383)
+# Each entry is a single slot ("100") or an inclusive range ("0-5460").
+# The slot is CRC16(key) mod 16384, honouring {hash tags}, so this also
+# works when the source is not a cluster. Commands without keys are not affected.
+# Examples:
+#   allow_slot = ["0-5460"]          # Only keys in slots 0-5460
+#   block_slot = ["100", "200-299"]  # Skip slot 100 and slots 200-299
+# Leave empty to allow all slots
 allow_slot = []
 block_slot = []
 

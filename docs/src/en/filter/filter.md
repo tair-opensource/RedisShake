@@ -17,7 +17,7 @@ source reader  -->  filter rules  -->  (optional Lua function)  -->  writer / ta
 
 ## How Filter Evaluation Works
 
-1. **Block rules run first.** If a key, database, command, or command group matches a `block_*` rule, the entire entry is dropped immediately.
+1. **Block rules run first.** If a key, hash slot, database, command, or command group matches a `block_*` rule, the entire entry is dropped immediately.
 2. **Allow lists are optional.** When no `allow_*` rule is configured for a category, everything is permitted by default. As soon as you define an allow list, only the explicitly listed items will pass.
 3. **Multi-key consistency.** Commands with multiple keys (for example, `MSET`) must either pass for all keys or the entry is discarded. RedisShake also emits logs when a mixed result is detected to help you troubleshoot your patterns.
 
@@ -68,6 +68,36 @@ block_command_group = ["SCRIPTING", "PUBSUB"]
 
 Command groups follow the [Redis command key specifications](https://redis.io/docs/reference/key-specs/). Use groups to efficiently exclude entire data structures (for example, block `SCRIPTING` to avoid unsupported Lua scripts when synchronizing to a cluster).
 
+## Slot Filtering
+
+Every key belongs to one of the 16,384 Redis Cluster hash slots. RedisShake calculates the slot the same way Redis Cluster does: `CRC16(key) mod 16384`, using only the part inside `{...}` when the key has a hash tag. Slot filtering therefore also works when the source is a standalone instance.
+
+```toml
+[filter]
+allow_slot = ["0-5460"]          # only keys in slots 0–5460
+block_slot = ["100", "200-299"]  # but skip slot 100 and slots 200–299
+```
+
+* Each entry is a string holding a single slot (`"100"`) or an inclusive range (`"0-5460"`). Slots must be between 0 and 16383, and a range must not start after it ends. An invalid value makes RedisShake exit with an error.
+* A key passes when its slot is in `allow_slot` (if set) and not in `block_slot`.
+* Slot rules are checked before all other filter rules.
+* A multi-key command passes only if the slots of all its keys pass. Mixed results are logged and the command is dropped. Keys that share a hash tag always share a slot.
+* Commands without keys, such as `FLUSHALL`, `FLUSHDB`, or `PING`, are not affected by slot rules. Use `block_command` if they must not reach the destination.
+
+A common use is splitting one large migration across several RedisShake instances, each with its own `allow_slot` range, or moving only the slots owned by one shard:
+
+```toml
+# instance A
+[filter]
+allow_slot = ["0-8191"]
+
+# instance B
+[filter]
+allow_slot = ["8192-16383"]
+```
+
+Each instance still reads the whole source. Slot rules reduce what is written to the destination, not what is read from the source.
+
 ## Configuration Reference
 
 | Option | Type | Description |
@@ -76,6 +106,7 @@ Command groups follow the [Redis command key specifications](https://redis.io/do
 | `allow_key_prefix` / `block_key_prefix` | `[]string` | Filter keys by prefix. |
 | `allow_key_suffix` / `block_key_suffix` | `[]string` | Filter keys by suffix. |
 | `allow_key_regex` / `block_key_regex` | `[]string` | Regular expressions evaluated against the full key. |
+| `allow_slot` / `block_slot` | `[]string` | Redis Cluster hash slots, as single slots (`"100"`) or inclusive ranges (`"0-5460"`) within 0–16383. |
 | `allow_db` / `block_db` | `[]int` | Logical database numbers to include or exclude. |
 | `allow_command` / `block_command` | `[]string` | Redis command names. |
 | `allow_command_group` / `block_command_group` | `[]string` | Redis command groups such as `STRING`, `HASH`, `SCRIPTING`. |
