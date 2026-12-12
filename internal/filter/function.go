@@ -101,7 +101,8 @@ func (runtime *Runtime) RunFunction(e *entry.Entry) []*entry.Entry {
 		return 0
 	}))
 	luaState.Push(luaState.NewFunctionFromProto(runtime.compiledFunction))
-	if err := luaState.PCall(0, lua.MultRet, nil); err != nil {
+	// Commands are collected by shake.call; discard unused script return values.
+	if err := luaState.PCall(0, 0, nil); err != nil {
 		log.Panicf("load function script failed: %v", err)
 	}
 
