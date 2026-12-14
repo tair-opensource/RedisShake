@@ -22,7 +22,7 @@ class Cluster:
         p.ASSERT_EQ(self.nodes[0].do("cluster", "meet", self.nodes[1].host, self.nodes[1].port), b"OK")
         p.ASSERT_EQ(self.nodes[1].do("cluster", "meet", self.nodes[0].host, self.nodes[0].port), b"OK")
         for node in self.nodes:
-            p.ASSERT_EQ_TIMEOUT(lambda n=node: n.client.cluster_info()["cluster_state"], "ok", 10)
+            p.ASSERT_EQ_TIMEOUT(lambda n=node: n.client.cluster("info")["cluster_state"], "ok", 10)
         self.client = redis.RedisCluster(startup_nodes=[
             ClusterNode(self.nodes[0].host, self.nodes[0].port),
             ClusterNode(self.nodes[1].host, self.nodes[1].port)
