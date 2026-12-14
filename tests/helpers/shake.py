@@ -107,7 +107,7 @@ class Shake:
         self._wait_start()
 
     @staticmethod
-    def run_once(opts: typing.Dict):
+    def run_once(opts: typing.Dict, expect_success: bool = True):
         # 移除内部字段
         opts.pop("__src", None)
         opts.pop("__dst", None)
@@ -117,7 +117,16 @@ class Shake:
         with open(f"{run_dir}/shake.toml", "w") as f:
             toml.dump(opts, f)
         server = pybbt.Launcher(args=[PATH_REDIS_SHAKE, "shake.toml"], work_dir=run_dir)
-        server.wait_stop()
+        try:
+            ret = server.wait_stop()
+        finally:
+            server.stop()
+        if expect_success and ret != 0:
+            for stream, content in (("stdout", server.get_stdout()), ("stderr", server.get_stderr())):
+                text = content.decode("utf-8", errors="replace").strip()
+                if text:
+                    pybbt.log_red(f"[redis-shake {stream}]\n{text}")
+            raise RuntimeError(f"redis-shake exited with code {ret} (work_dir={run_dir})")
 
     def get_status(self):
         ret = requests.get(self.status_url)
