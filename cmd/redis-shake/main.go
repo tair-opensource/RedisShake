@@ -289,30 +289,24 @@ Loop:
 	log.Infof("all done")
 }
 
+const forceExitTimeout = 10 * time.Second
+
 func waitShutdown(cancel context.CancelFunc) {
-	quitCh := make(chan os.Signal, 1)
+	quitCh := make(chan os.Signal, 2)
 	signal.Notify(quitCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
-	sigTimes := 0
-	for {
-		sig := <-quitCh
-		if shouldForceExit := handleShutdownSignal(sig, &sigTimes, cancel); shouldForceExit {
-			os.Exit(0)
-		}
-	}
-}
 
-func handleShutdownSignal(sig os.Signal, sigTimes *int, cancel context.CancelFunc) bool {
-	if sig == syscall.SIGINT {
-		*sigTimes = *sigTimes + 1
-		log.Infof("Got signal: %s to exit. Press Ctrl+C again to force exit.", sig)
-		if *sigTimes >= 2 {
-			return true
-		}
-		cancel()
-		return false
-	}
-
-	log.Infof("Got signal: %s to exit.", sig)
+	sig := <-quitCh
+	log.Infof("Got signal: %s to exit. Send signal again to force exit.", sig)
 	cancel()
-	return false
+
+	timer := time.NewTimer(forceExitTimeout)
+	defer timer.Stop()
+	select {
+	case sig = <-quitCh:
+		log.Warnf("Got second signal: %s, forcing exit.", sig)
+		os.Exit(0)
+	case <-timer.C:
+		log.Warnf("Graceful shutdown timed out after %s, forcing exit.", forceExitTimeout)
+		os.Exit(1)
+	}
 }

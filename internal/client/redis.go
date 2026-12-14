@@ -16,8 +16,28 @@ import (
 	"RedisShake/internal/log"
 )
 
+type deadlineConn struct {
+	conn    net.Conn
+	timeout time.Duration
+}
+
+func (c *deadlineConn) Read(p []byte) (int, error) {
+	if c.timeout > 0 {
+		_ = c.conn.SetReadDeadline(time.Now().Add(c.timeout))
+	}
+	return c.conn.Read(p)
+}
+
+func (c *deadlineConn) Write(p []byte) (int, error) {
+	if c.timeout > 0 {
+		_ = c.conn.SetWriteDeadline(time.Now().Add(c.timeout))
+	}
+	return c.conn.Write(p)
+}
+
 type Redis struct {
 	conn        net.Conn
+	dc          *deadlineConn
 	reader      *bufio.Reader
 	writer      *bufio.Writer
 	protoReader *proto.Reader
@@ -54,9 +74,10 @@ func NewRedisClient(ctx context.Context, address string, username string, passwo
 	}
 
 	r.conn = conn
+	r.dc = &deadlineConn{conn: conn}
 	// Increase the size of the underlying TCP send cache to avoid short-write errors
-	r.reader = bufio.NewReader(conn)
-	r.writer = bufio.NewWriterSize(conn, 32*1024) // size is 32KiB
+	r.reader = bufio.NewReader(r.dc)
+	r.writer = bufio.NewWriterSize(r.dc, 32*1024) // size is 32KiB
 	r.protoReader = proto.NewReader(r.reader)
 	r.protoWriter = proto.NewWriter(r.writer)
 
@@ -191,6 +212,10 @@ func (r *Redis) Do(args ...interface{}) interface{} {
 		log.Panicf("%v", err)
 	}
 	return reply
+}
+
+func (r *Redis) SetTimeout(d time.Duration) {
+	r.dc.timeout = d
 }
 
 func (r *Redis) Send(args ...interface{}) {
