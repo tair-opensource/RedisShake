@@ -137,7 +137,7 @@ def _test_error(src, dst):
 
     opts = h.ShakeOpts.create_aof_opts(f"{src.dir}/appendonlydir/appendonly.aof.manifest", dst)
     pybbt.log(f"opts: {opts}")
-    h.Shake.run_once(opts)
+    h.Shake.run_once(opts, expect_success=False)
 
     # cant restore
     pybbt.ASSERT_EQ(dst.dbsize(), 0)
@@ -155,7 +155,7 @@ def _test_rm_file(src, dst):
     pybbt.log(f"remove aof base file: {file_path}")
     os.remove(file_path)
     opts = h.ShakeOpts.create_aof_opts(f"{src.dir}{get_aof_file_relative_path()}", dst)
-    h.Shake.run_once(opts)
+    h.Shake.run_once(opts, expect_success=False)
     # cant restore
     pybbt.ASSERT_EQ(dst.dbsize(), 0)
 
