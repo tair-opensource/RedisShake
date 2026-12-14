@@ -29,7 +29,10 @@ type RedisWriterOptions struct {
 	Sentinel  client.SentinelOptions `mapstructure:"sentinel"`
 }
 
+const writerIOTimeout = 60 * time.Second
+
 type redisStandaloneWriter struct {
+	ctx     context.Context
 	address string
 	client  *client.Redis
 	DbId    int
@@ -49,9 +52,11 @@ type redisStandaloneWriter struct {
 
 func NewRedisStandaloneWriter(ctx context.Context, opts *RedisWriterOptions) Writer {
 	rw := new(redisStandaloneWriter)
+	rw.ctx = ctx
 	rw.address = opts.Address
 	rw.stat.Name = "writer_" + strings.Replace(opts.Address, ":", "_", -1)
 	rw.client = client.NewRedisClient(ctx, opts.Address, opts.Username, opts.Password, opts.Tls, opts.TlsConfig, false)
+	rw.client.SetTimeout(writerIOTimeout)
 	rw.ch = make(chan *entry.Entry, config.Opt.Advanced.PipelineCountLimit)
 	if opts.OffReply {
 		log.Infof("turn off the reply of write")
@@ -77,12 +82,18 @@ func (w *redisStandaloneWriter) Close() {
 func (w *redisStandaloneWriter) StartWrite(ctx context.Context) chan *entry.Entry {
 	w.chWg = sync.WaitGroup{}
 	w.chWg.Add(1)
-	go w.processWrite(ctx)
+	go w.processWrite()
 	return w.ch
 }
 
 func (w *redisStandaloneWriter) Write(e *entry.Entry) {
-	w.ch <- e
+	if w.ctx.Err() != nil {
+		return
+	}
+	select {
+	case w.ch <- e:
+	case <-w.ctx.Done():
+	}
 }
 
 func (w *redisStandaloneWriter) switchDbTo(newDbId int) {
@@ -97,7 +108,7 @@ func (w *redisStandaloneWriter) switchDbTo(newDbId int) {
 	}
 }
 
-func (w *redisStandaloneWriter) processWrite(ctx context.Context) {
+func (w *redisStandaloneWriter) processWrite() {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -106,8 +117,6 @@ func (w *redisStandaloneWriter) processWrite(ctx context.Context) {
 	log.Infof("set target redis max qps to %d", config.Opt.Advanced.TargetRedisMaxQPS)
 	for {
 		select {
-		case <-ctx.Done():
-			// do nothing until w.ch is closed
 		case <-ticker.C:
 			w.client.Flush()
 		case e, ok := <-w.ch:
@@ -140,16 +149,18 @@ func (w *redisStandaloneWriter) processWrite(ctx context.Context) {
 			rl.Take()
 			log.Debugf("[%s] send cmd. cmd=[%s]", w.stat.Name, e.String())
 			if !w.offReply {
+				atomic.AddInt64(&w.stat.UnansweredBytes, e.SerializedSize)
+				atomic.AddInt64(&w.stat.UnansweredEntries, 1)
+			}
+			w.client.SendBytesBuff(bytes)
+			if !w.offReply {
 				select {
 				case w.chWaitReply <- e:
 				default:
 					w.client.Flush()
 					w.chWaitReply <- e
 				}
-				atomic.AddInt64(&w.stat.UnansweredBytes, e.SerializedSize)
-				atomic.AddInt64(&w.stat.UnansweredEntries, 1)
 			}
-			w.client.SendBytesBuff(bytes)
 		}
 	}
 }
